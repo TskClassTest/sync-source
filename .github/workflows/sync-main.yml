@@ -1,0 +1,60 @@
+name: Sync main to mirror
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-main-to-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'TskClassTest/sync-source' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create mirror installation token
+        id: sync-app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23limgpPu3y27r7B31
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: TskClassTest
+          repositories: sync-mirror
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Update mirror main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.sync-app.outputs.token }}
+          MIRROR_URL: https://github.com/TskClassTest/sync-mirror.git
+        run: |
+          gh auth setup-git --hostname github.com
+
+          mirror_ref=refs/heads/main
+          source_main=$(git rev-parse HEAD)
+          mirror_main_before=$(git ls-remote "$MIRROR_URL" "$mirror_ref" | cut -f1)
+
+          # An empty expected value permits creation only if main is still absent.
+          git push --no-follow-tags \
+            --force-with-lease="$mirror_ref:$mirror_main_before" \
+            "$MIRROR_URL" "HEAD:$mirror_ref"
+
+          mirror_main_after=$(git ls-remote "$MIRROR_URL" "$mirror_ref" | cut -f1)
+          if [[ "$mirror_main_after" != "$source_main" ]]; then
+            printf 'Expected mirror main at %s, got %s\n' "$source_main" "$mirror_main_after" >&2
+            exit 1
+          fi
+          printf 'Mirrored main at %s\n' "$source_main"
